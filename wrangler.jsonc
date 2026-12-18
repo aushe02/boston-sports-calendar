@@ -1,0 +1,9 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "boston-sports-calendar",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-17",
+  "kv_namespaces": [{ "binding": "CALENDAR_KV" }],
+  "triggers": { "crons": ["15 */6 * * *"] },
+  "observability": { "enabled": true }
+}
