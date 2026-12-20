@@ -58,6 +58,7 @@ describe('provider adapters', () => {
     vi.stubGlobal('fetch', mock);
     const result = await mlbAdapter.fetchSchedule('redsox', '2026-11-17', '2027-12-31');
     expect(mock).toHaveBeenCalledTimes(2);
+    expect(new URL(mock.mock.calls[0][0]).searchParams.get('hydrate')).toBe('venue(location),broadcasts');
     expect(result.games).toHaveLength(1);
     expect(result.coverage.every(span => span.complete)).toBe(true);
   });

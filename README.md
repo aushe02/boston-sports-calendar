@@ -99,6 +99,16 @@ The single subscription URL is `<actual Worker HTTPS origin>/boston-sports.ics`.
 
 Subscribe by URL to receive updates automatically. Calendar clients control their own polling frequency. The Worker sends refresh hints, but Google, Outlook and Apple may update on different schedules. Native calendar client testing and public HTTPS testing are pending deployment.
 
+## Where to watch
+
+Game descriptions include published TV and streaming listings, with local blackout guidance based on the optional `VIEWING_ZIP` Worker binding. National channels carried by YouTube TV's Main or Sports plan, streaming services such as Prime Video, Peacock and ESPN+, and applicable local blackout notes appear as the schedule providers announce them. Regional affiliate assignments, subscription entitlements and blackout exceptions may require checking the provider. Games with no published TV listings show `Broadcast details TBD`.
+
+In the Cloudflare Worker dashboard, open **Settings → Variables and Secrets** and add a runtime secret named `VIEWING_ZIP` with your five-digit US ZIP code as its value. A plaintext runtime variable also works, but secrets mask the value in the dashboard. The Wrangler configuration preserves dashboard variables across Git-triggered deployments. For local development, set `VIEWING_ZIP` in the ignored `.dev.vars` file. No ZIP value is required for builds or tests.
+
+The Worker uses the ZIP for league blackout lookups during its scheduled refresh. The code, cached calendar and public health response omit the ZIP. Conditional local viewing guidance is shown if the binding is absent, invalid or a lookup fails.
+
+The next scheduled refresh after deploying this feature updates existing events. The subscription URL and event UIDs are preserved. See [broadcast sources and viewing rules](docs/sources.md#broadcast-and-streaming-listings) for details.
+
 ## Operations
 
 - `GET /boston-sports.ics` and `HEAD /boston-sports.ics` serve the cached calendar with a strong SHA-256 ETag, Last-Modified and five-minute HTTP caching. The URL is public and should be usable by native calendar clients without a login.

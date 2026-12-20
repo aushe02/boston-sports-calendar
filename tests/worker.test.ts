@@ -8,12 +8,70 @@ import { SourceError, type ScheduleAdapter } from '../src/sources/types';
 import { addDays, windowFor } from '../src/calendar/normalize';
 import worker from '../src/index';
 import { teams } from '../src/config/teams';
+import { loadViewingMarkets } from '../src/sources/viewing-markets';
+import ICAL from 'ical.js';
 
 const bindings = env as unknown as Env;
 const get = (path: string, options?: RequestInit) => exports.default.fetch(`https://example.test${path}`, options);
 const failure = { async fetchSchedule() { throw new SourceError('http-503'); } };
 beforeEach(async () => { await bindings.CALENDAR_KV.delete(snapshotKey); });
 afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers(); });
+it('reads the runtime ZIP, refreshes regional guidance when it changes, and never publishes it', async () => {
+  const outbound = vi.fn(async (address: string) => {
+    const url = new URL(address);
+    const newYork = url.searchParams.get('zip') === '10001' || url.pathname.includes('10001');
+    if (url.hostname === 'content-api-prod.nba.com') return Response.json({ results: [{ name: newYork ? 'knicks' : 'celtics' }] });
+    if (url.hostname === 'api-web.nhle.com') return Response.json([{ teamName: { default: newYork ? 'New York Rangers' : 'Boston Bruins' } }]);
+    if (url.hostname === 'content.mlb.com') return Response.json({ teams: [newYork ? 'NYY' : 'BOS'] });
+    throw new Error('Unexpected outbound request');
+  });
+  vi.stubGlobal('fetch', outbound);
+  const match = game('celtics', { opponent: 'Miami Heat', broadcasts: [{ name: 'NBC Sports Boston', scope: 'regional' }] });
+  const sources = schedules({ celtics: source('celtics', [match]) });
+  const first = await refreshCalendar({ CALENDAR_KV: bindings.CALENDAR_KV, VIEWING_ZIP: '10001' }, sources, new Date(now));
+  const description = (calendar: string) => new ICAL.Component(ICAL.parse(calendar)).getAllSubcomponents('vevent')
+    .find(event => String(event.getFirstPropertyValue('summary')).includes('Miami Heat'))?.getFirstPropertyValue('description');
+  expect(description(first.calendar!)).toContain('out-of-market)');
+  expect(JSON.stringify(first)).not.toContain('10001.json');
+  expect(first.calendar).not.toContain('10001');
+  expect(first.viewingMarkets).toEqual({ NBA: ['knicks'], NHL: ['new york rangers'], MLB: ['147'] });
+  const second = await refreshCalendar({ CALENDAR_KV: bindings.CALENDAR_KV, VIEWING_ZIP: '02108' }, sources, new Date(later));
+  expect(description(second.calendar!)).toContain('NBA League Pass local blackout');
+  expect(second.calendar).not.toContain('02108');
+  expect(second.teams.celtics.records[0].uid).toBe(first.teams.celtics.records[0].uid);
+  expect(second.teams.celtics.records[0].publication?.sequence).toBe(1);
+  expect(outbound).toHaveBeenCalledTimes(6);
+  const unconfigured = await refreshCalendar({ CALENDAR_KV: bindings.CALENDAR_KV }, sources, new Date(later));
+  expect(description(unconfigured.calendar!)).toContain('check local blackout');
+  expect(outbound).toHaveBeenCalledTimes(6);
+});
+it('removes legacy location descriptions even when the schedule sources are unavailable', async () => {
+  const first = await refreshCalendar(bindings, schedules(), new Date(now));
+  const record = first.teams.celtics.records[0];
+  const publication = record.publication!;
+  const description = publication.fields.findIndex(field => field.startsWith('DESCRIPTION:'));
+  publication.fields[description] += ' Legacy location 99999';
+  first.renderVersion = 2;
+  first.calendar = first.calendar!.replace('Where to watch', 'Watch 99999');
+  expect(first.calendar).toContain('99999');
+  await bindings.CALENDAR_KV.put(snapshotKey, JSON.stringify(first));
+  const migrated = await refreshCalendar(bindings, schedules({ celtics: failure, bruins: failure, redsox: failure, patriots: failure }), new Date(later));
+  expect(migrated.calendar).not.toContain('99999');
+  expect(migrated.teams.celtics.records[0].publication?.fields.join('')).not.toContain('99999');
+  expect(migrated.teams.celtics.records[0].uid).toBe(record.uid);
+  expect(migrated.teams.celtics.records[0].publication?.sequence).toBe(publication.sequence + 1);
+});
+it('treats unavailable ZIP lookups as unknown and skips invalid ZIP values', async () => {
+  const outbound = vi.fn(async (address: string) => {
+    if (address.includes('content.mlb.com')) return Response.json({ teams: ['BOS'] });
+    return new Response(null, { status: 503 });
+  });
+  vi.stubGlobal('fetch', outbound);
+  expect(await loadViewingMarkets('invalid')).toEqual({});
+  expect(outbound).not.toHaveBeenCalled();
+  expect(await loadViewingMarkets('02108')).toEqual({ NBA: undefined, NHL: undefined, MLB: ['111'] });
+  expect(outbound).toHaveBeenCalledTimes(3);
+});
 it('invokes the production cron entry point and all four source adapters inside Workers', async () => {
   vi.setSystemTime(new Date(now));
   const sample = (summaries: string[]) => ics(...summaries.map((summary, i) => event(`UID:fixture-${i}`, `SUMMARY:${summary}`, `DTSTART:202612${20 + i}T190000Z`)));

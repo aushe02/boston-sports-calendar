@@ -12,7 +12,7 @@ export function allowedUrl(url: URL): boolean {
   const params = url.searchParams;
   const from = params.get('startDate');
   const to = params.get('endDate');
-  return params.size === 5 && params.get('teamId') === '111' && params.get('sportId') === '1' && params.get('hydrate') === 'venue(location)' && dateSchema.safeParse(from).success && dateSchema.safeParse(to).success && from! <= to! && from!.slice(0, 4) === to!.slice(0, 4);
+  return params.size === 5 && params.get('teamId') === '111' && params.get('sportId') === '1' && params.get('hydrate') === 'venue(location),broadcasts' && dateSchema.safeParse(from).success && dateSchema.safeParse(to).success && from! <= to! && from!.slice(0, 4) === to!.slice(0, 4);
 }
 const delay = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 async function readLimited(response: Response): Promise<string> {
@@ -36,6 +36,24 @@ async function readLimited(response: Response): Promise<string> {
     try { return body + decoder.decode(); }
     catch { throw new SourceError('invalid-encoding'); }
   } finally { await reader.cancel().catch(() => {}); }
+}
+
+// ZIP lookups use fixed provider endpoints, one bounded request each, and no
+// redirects. Do not expose request URLs or error details to the public feed.
+export async function fetchViewingLookup(address: string): Promise<unknown> {
+  if (!/^https:\/\/(?:content-api-prod\.nba\.com\/public\/1\/leagues\/nba\/blackouts\?zip=\d{5}|api-web\.nhle\.com\/v1\/postal-lookup\/\d{5}|content\.mlb\.com\/data\/blackouts\/\d{5}\.json)$/.test(address)) {
+    throw new SourceError('unsafe-url');
+  }
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const response = await fetch(address, { redirect: 'error', signal: controller.signal, headers: { Accept: 'application/json' } });
+    if (!response.ok) {
+      await response.body?.cancel();
+      throw new SourceError('viewing-lookup');
+    }
+    return JSON.parse(await readLimited(response));
+  } finally { clearTimeout(timer); }
 }
 type Retrieved = { body: string; unchanged: boolean; validator: SourceValidator } | { body?: undefined; unchanged: true; validator: SourceValidator };
 function validators(response: Response): SourceValidator {

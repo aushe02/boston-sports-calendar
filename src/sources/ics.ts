@@ -3,6 +3,7 @@ import { teams, type TeamKey } from '../config/teams';
 import { localDate, nflPhase } from '../calendar/normalize';
 import { type Game, type ScheduleAdapter, SourceError } from './types';
 import { fetchText } from './fetch';
+import { calendarBroadcasts } from './broadcasts';
 
 function toUtc(time: ICAL.Time): string {
   if (time.zone === ICAL.Timezone.localTimezone) throw new SourceError('floating-time');
@@ -73,8 +74,9 @@ export function parseTeamCalendar(team: 'celtics' | 'patriots', body: string): G
     // The club identifies its Munich venue as an international neutral site.
     const neutral = team === 'patriots' && venue === 'FC Bayern Munich Stadium';
     const nflType = day && seasonYear ? nflPhase(day, String(seasonYear)) : undefined;
+    const seasonType = team === 'celtics' ? nbaType : nflType;
     const gameUrl = nbaId && description.includes(`https://www.nba.com/celtics/game/${nbaId}`) ? `https://www.nba.com/celtics/game/${nbaId}` : meta.schedule;
-    games.push({ team, league: meta.league, source: meta.source, sourceId: uid, season: seasonYear ? String(seasonYear) : 'unknown', seasonType: team === 'celtics' ? nbaType : nflType, opponent, designation: neutral ? 'neutral' : home ? 'home' : 'away', nominalDesignation: team === 'patriots' ? home ? 'home' : 'away' : undefined, start, venue, city, gameUrl, status });
+    games.push({ team, league: meta.league, source: meta.source, sourceId: uid, season: seasonYear ? String(seasonYear) : 'unknown', seasonType, opponent, designation: neutral ? 'neutral' : home ? 'home' : 'away', nominalDesignation: team === 'patriots' ? home ? 'home' : 'away' : undefined, start, venue, city, gameUrl, broadcasts: calendarBroadcasts(team, description, seasonType), status });
   }
   if (!games.length) throw new SourceError('empty-or-wrong-team');
   return games;

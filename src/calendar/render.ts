@@ -2,6 +2,8 @@ import ICAL from 'ical.js';
 import { teams } from '../config/teams';
 import type { Game } from '../sources/types';
 import { addDays } from './normalize';
+import { viewingDetails } from './viewing';
+import type { ViewingMarkets } from '../sources/viewing-markets';
 
 export interface Publication {
   uid: string;
@@ -37,7 +39,7 @@ export function fold(line: string): string {
 function utc(value: string): string { return new Date(value).toISOString().replace(/[-:]/g, '').replace(/\.\d{3}Z$/, 'Z'); }
 function date(value: string): string { return value.replace(/-/g, ''); }
 const property = (name: string, value: string) => `${name}:${escapeText(value)}`;
-export function emittedFields(game: Game): string[] {
+export function emittedFields(game: Game, markets: ViewingMarkets = {}): string[] {
   const meta = teams[game.team];
   const cancelled = game.status === 'cancelled' || game.status === 'postponed';
   const tentative = game.status === 'tentative' || game.start.kind === 'date-only';
@@ -52,7 +54,7 @@ export function emittedFields(game: Game): string[] {
   } else throw new Error('Cannot render an unknown date');
   const separator = game.designation === 'away' ? '@' : 'vs.';
   const summary = `${meta.emoji} ${meta.short} ${separator} ${game.opponent}${game.designation === 'neutral' ? ' (Neutral site)' : ''}${game.start.kind === 'date-only' ? ' (Time TBD)' : ''}${cancelled ? game.status === 'postponed' ? ' (Postponed)' : ' (Cancelled)' : game.status === 'tentative' && game.start.kind !== 'date-only' ? ' (Tentative)' : ''}`;
-  const details = [ `${meta.league}${game.seasonType ? ` ${game.seasonType} season` : ''}`, `Opponent: ${game.opponent}`, `Site: ${game.designation}`, game.status === 'postponed' ? 'Postponed; awaiting rescheduling.' : undefined, game.status === 'cancelled' ? 'Game cancelled or removed from the confirmed schedule.' : undefined, estimated ? 'End time estimated.' : undefined, game.broadcast ? `Broadcast: ${game.broadcast}` : undefined, game.gameUrl ].filter(Boolean).join('\n');
+  const details = [ `${meta.league}${game.seasonType ? ` ${game.seasonType} season` : ''}`, `Opponent: ${game.opponent}`, `Site: ${game.designation}`, game.status === 'postponed' ? 'Postponed; awaiting rescheduling.' : undefined, game.status === 'cancelled' ? 'Game cancelled or removed from the confirmed schedule.' : undefined, estimated ? 'End time estimated.' : undefined, game.broadcast ? `Broadcast: ${game.broadcast}` : undefined, ...viewingDetails(game, markets), game.gameUrl ].filter(Boolean).join('\n');
   fields.push(property('SUMMARY', summary), property('DESCRIPTION', details));
   if (game.venue || game.city) fields.push(property('LOCATION', [game.venue, game.city].filter(Boolean).join(', ')));
   fields.push(`CATEGORIES:${escapeText(meta.league)},${escapeText(meta.name)}`);

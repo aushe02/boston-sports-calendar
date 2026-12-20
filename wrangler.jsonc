@@ -3,6 +3,7 @@
   "name": "boston-sports-calendar",
   "main": "src/index.ts",
   "compatibility_date": "2026-12-17",
+  "keep_vars": true,
   "kv_namespaces": [{ "binding": "CALENDAR_KV" }],
   "triggers": { "crons": ["15 */6 * * *"] },
   "observability": { "enabled": true }

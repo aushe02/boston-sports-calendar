@@ -4,6 +4,11 @@ import { teams, type TeamKey } from '../config/teams';
 export const dateSchema = z.iso.date();
 export const instantSchema = z.iso.datetime({ offset: true });
 const text = z.string().trim().min(1).max(500);
+const broadcastSchema = z.object({
+  name: z.string().trim().min(1).max(100),
+  scope: z.enum(['national', 'regional', 'unknown']),
+});
+export type Broadcast = z.infer<typeof broadcastSchema>;
 export const gameSchema = z.object({
   team: z.enum(['celtics', 'bruins', 'redsox', 'patriots']),
   league: z.enum(['NBA', 'NHL', 'MLB', 'NFL']),
@@ -18,7 +23,8 @@ export const gameSchema = z.object({
     z.object({ kind: z.literal('unknown') }),
   ]),
   venue: text.optional(), city: text.optional(), gameUrl: z.url({ protocol: /^https$/ }).optional(),
-  broadcast: text.optional(), status: z.enum(['scheduled', 'tentative', 'postponed', 'cancelled', 'completed']),
+  broadcast: text.optional(), broadcasts: z.array(broadcastSchema).max(32).optional(),
+  status: z.enum(['scheduled', 'tentative', 'postponed', 'cancelled', 'completed']),
   upstreamUpdatedAt: instantSchema.optional(),
 }).superRefine((game, ctx) => {
   if (game.league !== teams[game.team].league || game.opponent === teams[game.team].name) {
@@ -38,7 +44,7 @@ export interface SourceCache {
   coverage: Coverage[];
 }
 // Increment when changing how upstream representations are interpreted.
-export const sourceCacheVersion = 1;
+export const sourceCacheVersion = 2;
 export interface FetchResult {
   team: TeamKey;
   games: Game[];

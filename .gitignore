@@ -1,6 +1,17 @@
+# Dependencies and generated builds
 node_modules/
 dist/
+
+# Cloudflare local state and secrets
 .wrangler/
 .dev.vars*
 .env*
+
+# Testing and TypeScript caches
+coverage/
+.vitest/
+*.tsbuildinfo
+
+# Logs and macOS metadata
 *.log
+.DS_Store

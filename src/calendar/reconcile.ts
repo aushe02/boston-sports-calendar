@@ -1,6 +1,7 @@
 import { type Game, type FetchResult, SourceError } from '../sources/types';
 import { addDays, equivalentIdentity, gameDate, identity, windowFor } from './normalize';
 import { emittedFields, type Publication } from './render';
+import type { ViewingMarkets } from '../sources/viewing-markets';
 
 export interface EventRecord {
   uid: string;
@@ -24,15 +25,22 @@ export function validateLoss(previous: EventRecord[], result: FetchResult, today
   const lost = future.filter(record => ![...record.aliases, equivalentIdentity(record.game)].some(alias => alias && incoming.has(alias)));
   if (lost.length && (result.team === 'patriots' || lost.length === future.length || (lost.length >= 3 && lost.length / future.length >= 0.2))) throw new SourceError('suspicious-game-loss');
 }
-function revise(record: EventRecord, now: string): void {
+function revise(record: EventRecord, now: string, markets: ViewingMarkets): void {
   const day = gameDate(record.game);
   if (!day) return;
-  const fields = emittedFields(record.game);
+  const fields = emittedFields(record.game, markets);
   const prior = record.publication;
   if (prior && JSON.stringify(prior.fields) === JSON.stringify(fields)) return;
   record.publication = { uid: record.uid, fields, date: day, sequence: prior ? prior.sequence + 1 : 0, modifiedAt: now };
 }
-export async function reconcile(previous: EventRecord[], result: FetchResult, now: string, migrations: Migrations = {}, forceRevision = false): Promise<EventRecord[]> {
+export function revisePublications(records: EventRecord[], now: string, markets: ViewingMarkets): EventRecord[] {
+  return records.map(record => {
+    const revised = { ...record };
+    if (revised.publication) revise(revised, now, markets);
+    return revised;
+  });
+}
+export async function reconcile(previous: EventRecord[], result: FetchResult, now: string, migrations: Migrations = {}, forceRevision = false, markets: ViewingMarkets = {}): Promise<EventRecord[]> {
   const { today, from, to } = windowFor(new Date(now));
   validateLoss(previous, result, today, migrations);
   const records = previous.map(record => ({ ...record, aliases: [...record.aliases], game: { ...record.game } }));
@@ -60,7 +68,7 @@ export async function reconcile(previous: EventRecord[], result: FetchResult, no
       records.push(record);
     }
     if (seen.has(record.uid)) {
-      if (record.game.start.kind === 'unknown' || game.start.kind === 'unknown' || JSON.stringify(emittedFields(record.game)) !== JSON.stringify(emittedFields(game))) throw new SourceError('ambiguous-migration');
+      if (record.game.start.kind === 'unknown' || game.start.kind === 'unknown' || JSON.stringify(emittedFields(record.game, markets)) !== JSON.stringify(emittedFields(game, markets))) throw new SourceError('ambiguous-migration');
       if (!record.aliases.includes(alias)) record.aliases.push(alias);
       continue;
     }
@@ -82,7 +90,7 @@ export async function reconcile(previous: EventRecord[], result: FetchResult, no
     }
     const unchanged = !forceRevision && record.publication && JSON.stringify(record.game) === JSON.stringify(game);
     record.game = game;
-    if (!unchanged) revise(record, now);
+    if (!unchanged) revise(record, now, markets);
   }
   for (const record of records) {
     if (seen.has(record.uid) || record.cancelledAt || record.game.status === 'completed') continue;
@@ -91,7 +99,12 @@ export async function reconcile(previous: EventRecord[], result: FetchResult, no
     if (++record.absences >= 2) {
       record.game.status = 'cancelled';
       record.cancelledAt = now;
-      revise(record, now);
+      revise(record, now, markets);
+    }
+  }
+  if (forceRevision) {
+    for (const record of records) {
+      if (!seen.has(record.uid) && record.publication) revise(record, now, markets);
     }
   }
   // Keep revision and alias history beyond the visible window for late rescheduling.

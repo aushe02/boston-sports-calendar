@@ -1,4 +1,5 @@
 import { describe, it, expect } from 'vitest';
+import ICAL from 'ical.js';
 import { reconcile, visibleEvents } from '../src/calendar/reconcile';
 import { identity, normalizeResult, localDate, windowFor, nflPhase } from '../src/calendar/normalize';
 import { renderCalendar } from '../src/calendar/render';
@@ -15,6 +16,15 @@ describe('reconciliation', () => {
     const changed = await reconcile(second, await result([{ ...original, venue: 'New venue', start: { kind: 'timed', startUtc: '2026-12-21T00:00:00Z' } }]), later);
     expect(changed[0].uid).toBe(first[0].uid);
     expect(changed[0].publication).toMatchObject({ sequence: 1, modifiedAt: later });
+  });
+  it('updates broadcast descriptions without changing the published game identity', async () => {
+    const original = game('redsox');
+    const first = await reconcile([], await result([original]), now);
+    const changed = await reconcile(first, await result([{ ...original, broadcasts: [{ name: 'Apple TV', scope: 'national' }] }]), later);
+    expect(changed[0].uid).toBe(first[0].uid);
+    expect(changed[0].publication?.sequence).toBe(1);
+    const calendar = new ICAL.Component(ICAL.parse(renderCalendar(visibleEvents(changed, later))));
+    expect(calendar.getFirstSubcomponent('vevent')?.getFirstPropertyValue('description')).toContain('Streaming: Apple TV');
   });
   it('keeps identity through date-only confirmation, postponement, cancellation and revival', async () => {
     const original = game('redsox', { start: { kind: 'date-only', date: '2026-12-20' }, status: 'tentative' });

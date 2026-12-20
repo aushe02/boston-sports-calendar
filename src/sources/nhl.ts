@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { teams } from '../config/teams';
 import { dateSchema, instantSchema, SourceError, type Game, type ScheduleAdapter, type SourceValidator } from './types';
 import { fetchText } from './fetch';
+import { nhlBroadcasts } from './broadcasts';
 
 const name = z.object({ default: z.string().min(1) });
 const club = z.object({ id: z.number().int(), abbrev: z.string(), commonName: name, placeName: name });
@@ -9,6 +10,7 @@ const schedule = z.object({ currentSeason: z.number().int(), games: z.array(z.ob
   id: z.number().int(), season: z.number().int(), gameType: z.number().int(), gameDate: dateSchema,
   startTimeUTC: instantSchema.optional(), gameState: z.string(), gameScheduleState: z.string(),
   awayTeam: club, homeTeam: club, venue: name.optional(), venueLocation: name.optional(), neutralSite: z.boolean().optional(), gameCenterLink: z.string().optional(),
+  tvBroadcasts: z.unknown().optional(),
 })) });
 export function parseNhl(body: unknown, season: number): Game[] {
   const data = schedule.parse(body);
@@ -31,7 +33,7 @@ export function parseNhl(body: unknown, season: number): Game[] {
     }
     if (!['FUT', 'PRE', 'LIVE', 'CRIT', 'FINAL', 'OFF'].includes(row.gameState)) throw new SourceError('unknown-status');
     const start: Game['start'] = status === 'postponed' || status === 'cancelled' ? { kind: 'unknown' } : row.startTimeUTC && status !== 'tentative' ? { kind: 'timed', startUtc: row.startTimeUTC } : { kind: 'date-only', date: row.gameDate };
-    return [{ team: 'bruins', league: 'NHL', source: teams.bruins.source, sourceId: String(row.id), season: String(season), seasonType: row.gameType === 1 ? 'preseason' : row.gameType === 2 ? 'regular' : 'postseason', opponent: `${opponent.placeName.default} ${opponent.commonName.default}`, opponentId: String(opponent.id), designation: row.neutralSite ? 'neutral' : home ? 'home' : 'away', start, venue: row.venue?.default, city: row.venueLocation?.default, gameUrl: row.gameCenterLink && /^\/gamecenter\/[a-z0-9-]+\/\d{4}\/\d{2}\/\d{2}\/\d+$/.test(row.gameCenterLink) ? `https://www.nhl.com${row.gameCenterLink}` : teams.bruins.schedule, status }];
+    return [{ team: 'bruins', league: 'NHL', source: teams.bruins.source, sourceId: String(row.id), season: String(season), seasonType: row.gameType === 1 ? 'preseason' : row.gameType === 2 ? 'regular' : 'postseason', opponent: `${opponent.placeName.default} ${opponent.commonName.default}`, opponentId: String(opponent.id), designation: row.neutralSite ? 'neutral' : home ? 'home' : 'away', start, venue: row.venue?.default, city: row.venueLocation?.default, gameUrl: row.gameCenterLink && /^\/gamecenter\/[a-z0-9-]+\/\d{4}\/\d{2}\/\d{2}\/\d+$/.test(row.gameCenterLink) ? `https://www.nhl.com${row.gameCenterLink}` : teams.bruins.schedule, broadcasts: nhlBroadcasts(row.tvBroadcasts), status }];
   });
 }
 export function nhlSeasonStart(date: string): number {

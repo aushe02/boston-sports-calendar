@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { teams } from '../config/teams';
 import { dateSchema, instantSchema, SourceError, type Game, type ScheduleAdapter, type SourceValidator } from './types';
 import { fetchText } from './fetch';
+import { mlbBroadcasts } from './broadcasts';
 
 const club = z.object({ team: z.object({ id: z.number().int(), name: z.string().min(1) }) });
 const gameRow = z.object({
@@ -11,6 +12,7 @@ const gameRow = z.object({
   isNeutralSite: z.boolean().optional(), ifNecessary: z.string().optional(), publicFacing: z.boolean().optional(),
   rescheduleDate: instantSchema.optional(), rescheduleGameDate: dateSchema.optional(),
   rescheduledFrom: instantSchema.optional(), rescheduledFromDate: dateSchema.optional(),
+  broadcasts: z.unknown().optional(),
 });
 const schedule = z.object({ totalGames: z.number().int().nonnegative(), dates: z.array(z.object({ date: dateSchema, games: z.array(gameRow) })) });
 type Row = z.infer<typeof gameRow>;
@@ -34,7 +36,14 @@ function normalizeRows(rows: Row[]): Game[] {
   for (const row of rows) {
     const prior = byId.get(row.gamePk);
     if (!prior || isReplacement(prior, row)) byId.set(row.gamePk, row);
-    else if (!isReplacement(row, prior) && JSON.stringify(prior) !== JSON.stringify(row)) throw new SourceError('conflicting-identity');
+    else if (!isReplacement(row, prior)) {
+      const { broadcasts: priorBroadcasts, ...priorSchedule } = prior;
+      const { broadcasts: rowBroadcasts, ...rowSchedule } = row;
+      if (JSON.stringify(priorSchedule) !== JSON.stringify(rowSchedule)) throw new SourceError('conflicting-identity');
+      // Broadcast hydration can return separate TV/radio entries for the same
+      // schedule row. Merge only those optional listings, never game identities.
+      byId.set(row.gamePk, { ...row, broadcasts: [...(Array.isArray(priorBroadcasts) ? priorBroadcasts : []), ...(Array.isArray(rowBroadcasts) ? rowBroadcasts : [])] });
+    }
   }
   return [...byId.values()].flatMap((row): Game[] => {
     const home = row.teams.home.team.id === 111;
@@ -57,7 +66,7 @@ function normalizeRows(rows: Row[]): Game[] {
       start = row.status.startTimeTBD ? { kind: 'date-only', date: row.rescheduleGameDate } : { kind: 'timed', startUtc: row.rescheduleDate };
     } else if (status === 'postponed' || status === 'cancelled') start = { kind: 'unknown' };
     else start = row.status.startTimeTBD ? { kind: 'date-only', date: row.officialDate } : { kind: 'timed', startUtc: row.gameDate };
-    return [{ team: 'redsox', league: 'MLB', source: teams.redsox.source, sourceId: String(row.gamePk), season: row.season, seasonType: types[row.gameType], opponent: opponent.name, opponentId: String(opponent.id), designation: row.isNeutralSite ? 'neutral' : home ? 'home' : 'away', start, venue: row.venue?.name, city: [row.venue?.location?.city, row.venue?.location?.stateAbbrev].filter(Boolean).join(', ') || undefined, gameUrl: `https://www.mlb.com/gameday/${row.gamePk}`, status }];
+    return [{ team: 'redsox', league: 'MLB', source: teams.redsox.source, sourceId: String(row.gamePk), season: row.season, seasonType: types[row.gameType], opponent: opponent.name, opponentId: String(opponent.id), designation: row.isNeutralSite ? 'neutral' : home ? 'home' : 'away', start, venue: row.venue?.name, city: [row.venue?.location?.city, row.venue?.location?.stateAbbrev].filter(Boolean).join(', ') || undefined, gameUrl: `https://www.mlb.com/gameday/${row.gamePk}`, broadcasts: mlbBroadcasts(row.broadcasts), status }];
   });
 }
 export function parseMlb(body: unknown, from: string, to: string): Game[] {
@@ -74,7 +83,7 @@ export const mlbAdapter: ScheduleAdapter = {
       const start = from > `${year}-01-01` ? from : `${year}-01-01`;
       const end = to < `${year}-12-31` ? to : `${year}-12-31`;
       const url = new URL(teams.redsox.url);
-      url.search = new URLSearchParams({ sportId: '1', teamId: '111', startDate: start, endDate: end, hydrate: 'venue(location)' }).toString();
+      url.search = new URLSearchParams({ sportId: '1', teamId: '111', startDate: start, endDate: end, hydrate: 'venue(location),broadcasts' }).toString();
       // MLB does not advertise validators. Retrieve each range body so linked
       // postponement rows can still be reconciled across range boundaries.
       const fetched = await fetchText(url.href, 'json', previous?.validators[url.href], false);
